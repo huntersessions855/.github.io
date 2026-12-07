@@ -93,7 +93,7 @@ dialog label{display:flex;justify-content:space-between;gap:14px;align-items:cen
 <div class="bar" id="fxBar"><b>Note effects:</b></div>
 <div id="adj"></div>
 <div id="rollBox"><canvas id="roll"></canvas></div>
-<p><small>Click a song box to select it; click it again to change its pattern (0 = silent), or press 0–8. In the note grid, click and drag right to draw a note, click a note to erase it. Space = play/stop. The ✨ row above each track adds the selected effects to a whole bar (click or drag; click again to remove). Keys listed here are the defaults; change them in Song settings. Sliders under the effects apply to notes you draw next (or click with 🖌). Shift+click two points (or Shift+drag) to select everything in the square between them. Ctrl+click (Cmd on Mac) selects one at a time. This works on notes, song boxes and track names. Timeline: C copies the current box, Shift+C the selected boxes, V pastes at the current box, or repeats the copy to fill a bigger selection. Notes: Ctrl+C copies the pattern, Ctrl+Shift+C the selected notes, Ctrl+V pastes in the original spots, Ctrl+Shift+V pastes at your mouse (Cmd on Mac). A number key sets every selected song box. Esc deselects. Imported sounds open in a sound editor (✂ Edit sound reopens it). Looping works while Play whole sample is off. Ctrl+Z undoes, Ctrl+Y redoes (Cmd on Mac). Shift+X deletes the selection. Arrow keys move it (with no notes selected, the whole pattern moves). Turn on effects before drawing a note. To change a note you already drew, turn on 🖌 and click it (with no effects selected, this removes them). Save project keeps your notes and imported sounds.</small></p>
+<p><small>Click a song box to select it; click it again to change its pattern (0 = silent), or press 0–8. In the note grid, click and drag right to draw a note, click a note to erase it. Space = play/stop. The ✨ row above each track adds the selected effects to a whole bar (click or drag; click again to remove). Keys listed here are the defaults; change them in Song settings. Press L with your mouse over a note, then click a later note to link them so the first slides into the second (right-click cancels). Sliders under the effects apply to notes you draw next (or click with 🖌). Shift+click two points (or Shift+drag) to select everything in the square between them. Ctrl+click (Cmd on Mac) selects one at a time. This works on notes, song boxes and track names. Timeline: C copies the current box, Shift+C the selected boxes, V pastes at the current box, or repeats the copy to fill a bigger selection. Notes: Ctrl+C copies the pattern, Ctrl+Shift+C the selected notes, Ctrl+V pastes in the original spots, Ctrl+Shift+V pastes at your mouse (Cmd on Mac). A number key sets every selected song box. Esc deselects. Imported sounds open in a sound editor (✂ Edit sound reopens it). Looping works while Play whole sample is off. Ctrl+Z undoes, Ctrl+Y redoes (Cmd on Mac). Shift+X deletes the selection. Arrow keys move it (with no notes selected, the whole pattern moves). Turn on effects before drawing a note. To change a note you already drew, turn on 🖌 and click it (with no effects selected, this removes them). Save project keeps your notes and imported sounds.</small></p>
 <input id="soundFile" type="file" accept="audio/*" multiple hidden>
 <input id="projFile" type="file" accept=".json" hidden>
 <script>
@@ -106,14 +106,15 @@ const BUILTIN={square:'Square',sawtooth:'Saw',triangle:'Triangle',sine:'Sine',ki
 const LOW=36,HIGH=84,CW=34,CH=18,LW=42,PATS=8;
 const FX={vib:['V','Vibrato'],up:['↗','Slide up'],down:['↘','Slide down'],fade:['F','Fade in'],fout:['O','Fade out'],muf:['M','Muffled'],dist:['D','Distortion'],echo:['E','Echo'],verb:['R','Reverb'],rev:['◀','Reverse (imports, noise, new sounds)']};
 const START=['start','Starts at',0,90,0,'%'];
+const ENDS=['end','Ends at',10,100,100,'%'],IN=['trans','Transition speed',1,100,100,'%'],OUT=['out','Transition out speed',1,100,100,'%'];
 const PARAMS={
  vib:[START,['depth','Depth',5,200,50,' cents'],['speed','Speed',1,15,6,' Hz']],
  up:[START,['semi','Distance',1,24,12,' semi']],
  down:[START,['semi','Distance',1,24,12,' semi']],
  fade:[START,['len','Fade length',5,100,80,'%']],
  fout:[['start','Starts at',0,90,20,'%'],['end','Ending volume',0,90,0,'%']],
- muf:[START,['cut','Cutoff',100,5000,700,' Hz'],['trans','Transition speed',1,100,100,'%']],
- dist:[START,['drive','Strength',1,40,12,'']],
+ muf:[START,ENDS,['cut','Cutoff',100,5000,700,' Hz'],IN,OUT],
+ dist:[START,ENDS,['drive','Strength',1,40,12,''],IN,OUT],
  echo:[START,['vol','Strength',10,90,50,'%'],['gap','Spacing',1,8,3,' steps'],['reps','Repeats',1,8,4,'']],
  verb:[START,['amt','Strength',5,100,50,'%'],['size','Room size',1,5,2,' s']],
  rev:[]
@@ -122,7 +123,7 @@ const settings={};for(const k in PARAMS)settings[k]=Object.fromEntries(PARAMS[k]
 const param=(fxp,k)=>Object.assign(Object.fromEntries(PARAMS[k].map(d=>[d[0],d[4]])),fxp&&fxp[k]);
 const brushParams=()=>Object.fromEntries([...brush].map(k=>[k,{...settings[k]}]));
 const brush=new Set();let paint=false;
-let selN=new Set(),selB=new Set(),noteClip=null,songClip=null,area='notes',hover=null,box=null,shown=null,anchorN=null,anchorB=null;
+let selN=new Set(),selB=new Set(),noteClip=null,songClip=null,linkFrom=null,mouse=null,area='notes',hover=null,box=null,shown=null,anchorN=null,anchorB=null;
 const ctrl=e=>e.ctrlKey||e.metaKey;
 function selectBoxes(a,z){selB.clear();for(let t=Math.min(a.t,z.t);t<=Math.max(a.t,z.t);t++)for(let b=Math.min(a.b,z.b);b<=Math.max(a.b,z.b);b++)selB.add(t+','+b)}
 let ac,samples={},S,cur={t:0,b:0},playing=false,timer,nextTime,pos,live=[],marks=[],drag=null;
@@ -226,7 +227,7 @@ function ringTime(tr,midi){
  if(m)return tr.one?cropLength(m)/rate:0;
  return d&&!d.loop?d.len/rate:0;
 }
-function voice(ctx,out,tr,midi,t,dur,fx=[],fxp,whole={}){
+function voice(ctx,out,tr,midi,t,dur,fx=[],fxp,whole={},bends=[]){
  const has=k=>fx.includes(k),g=ctx.createGain(),P=k=>param(fxp,k);
  // how long the sound actually lasts, so "Starts at" works for whole samples too
  const len=ringTime(tr,midi)||dur;
@@ -235,21 +236,26 @@ function voice(ctx,out,tr,midi,t,dur,fx=[],fxp,whole={}){
  const input=ctx.createGain();let last=input;
  const chain=node=>{last.connect(node);last=node};
  const gain=value=>{const n=ctx.createGain();n.gain.value=value;return n};
- // switch from the clean sound to the effected one when the effect starts
- const insert=(node,k)=>{
-  if(!P(k).start){chain(node);return}
-  const dry=gain(1),wet=gain(0),sum=gain(1);
-  dry.gain.setValueAtTime(0,at(k));wet.gain.setValueAtTime(1,at(k));
-  last.connect(dry);last.connect(node);node.connect(wet);dry.connect(sum);wet.connect(sum);last=sum;
- };
  const send=k=>{const n=gain(P(k).start?0:1);if(P(k).start)n.gain.setValueAtTime(1,at(k));last.connect(n);return n};
- if(has('dist')){const w=ctx.createWaveShaper(),drive=P('dist').drive;w.curve=Float32Array.from({length:1024},(_,i)=>Math.tanh((i/511.5-1)*drive)*.5);insert(w,'dist')}
- if(has('muf')){const f=ctx.createBiquadFilter();f.type='lowpass';const m=P('muf');
-  if(m.trans>=100){f.frequency.value=m.cut;insert(f,'muf')}
-  else{ // sweep the cutoff down gradually; lower speed takes more of the rest of the note
-   const from=at('muf'),time=(t+len-from)*(1-m.trans/100);
-   f.frequency.value=20000;f.frequency.setValueAtTime(20000,from);f.frequency.exponentialRampToValueAtTime(m.cut,from+time);chain(f);
-  }}
+ // automate a value from "off" to "on" and back, following the effect's timing sliders
+ const shape=(par,k,off,on,curve)=>{
+  const o=P(k),from=at(k),to=Math.max(from+.005,t+len*o.end/100),span=to-from;
+  let a=span*(1-o.trans/100),b=span*(1-o.out/100);const over=(a+b)/span;if(over>1){a/=over;b/=over}
+  par.setValueAtTime(off,t);par.setValueAtTime(off,from);
+  if(a>0)par[curve](on,from+a);else par.setValueAtTime(on,from);
+  if(o.end<100||b>0){if(b>0){par.setValueAtTime(on,Math.max(from+a,to-b));par[curve](off,to)}else par.setValueAtTime(off,to)}
+ };
+ const plain=k=>{const o=P(k);return!o.start&&o.end>=100&&o.trans>=100&&o.out>=100};
+ if(has('dist')){
+  const w=ctx.createWaveShaper(),drive=P('dist').drive;w.curve=Float32Array.from({length:1024},(_,i)=>Math.tanh((i/511.5-1)*drive)*.5);
+  if(plain('dist'))chain(w);
+  else{const dry=gain(1),wet=gain(0),sum=gain(1);shape(dry.gain,'dist',1,0,'linearRampToValueAtTime');shape(wet.gain,'dist',0,1,'linearRampToValueAtTime');last.connect(dry);last.connect(w);w.connect(wet);dry.connect(sum);wet.connect(sum);last=sum}
+ }
+ if(has('muf')){
+  const f=ctx.createBiquadFilter(),cut=P('muf').cut;f.type='lowpass';
+  if(plain('muf'))f.frequency.value=cut;else shape(f.frequency,'muf',20000,cut,'exponentialRampToValueAtTime');
+  chain(f);
+ }
  if(has('fade')){const f=gain(1),a=at('fade');f.gain.setValueAtTime(0,t);f.gain.setValueAtTime(0,a);f.gain.linearRampToValueAtTime(1,a+len*P('fade').len/100);chain(f)}
  if(has('fout')){const f=gain(1);f.gain.setValueAtTime(1,at('fout'));f.gain.linearRampToValueAtTime(P('fout').end/100,t+len);chain(f)}
  for(const k of ['fade','fout'])if(whole[k]){
@@ -284,6 +290,12 @@ const v=tr.vol;let src,end=t+dur;
   src=ctx.createOscillator();src.type=tr.inst;src.frequency.value=440*2**((midi-69)/12);src.connect(g);hold(v*(tr.inst==='square'||tr.inst==='sawtooth'?.25:.5));
  }else return;
  for(const k of ['up','down'])if(has(k)){src.detune.setValueAtTime(0,at(k));src.detune.linearRampToValueAtTime((k==='up'?1:-1)*P(k).semi*100,t+len)}
+ // drums made from a falling tone keep their own pitch curve
+ if(bends.length&&tr.inst!=='kick'){
+  const par=src.frequency&&src.frequency.value!==undefined&&!src.buffer?src.frequency:src.playbackRate,base=par.value;
+  par.setValueAtTime(base,t);
+  for(const b of bends){par.setValueAtTime(base*2**((b.from-midi)/12),t+b.end-b.time);par.exponentialRampToValueAtTime(base*2**((b.to-midi)/12),t+b.end)}
+ }
  for(const k of ['up','down'])if(whole[k]){const {p,from,len}=whole[k];ramp(src.detune,t,from+len*p.start/100,0,from+len,(k==='up'?1:-1)*p.semi*100)}
  if(has('vib')){const lfo=ctx.createOscillator(),depth=ctx.createGain();lfo.frequency.value=P('vib').speed;depth.gain.value=P('vib').depth;lfo.connect(depth);depth.connect(src.detune);lfo.start(at('vib'));lfo.stop(end)}
  src.start(t);src.stop(end);
@@ -309,9 +321,27 @@ function ramp(par,t,x0,v0,x1,v1){
  if(x0>t)par.setValueAtTime(v0,x0);
  if(x1>t)par.linearRampToValueAtTime(v1,x1);
 }
+// a link only counts if its target is still there and starts later
+function linkTarget(list,n){
+ return n.to?list.find(m=>m.id===n.to&&m.s>n.s&&m.s<steps()):null;
+}
+// the notes that play as one sound, starting from n
+function linkChain(list,n){
+ const out=[n];for(let m=linkTarget(list,n);m&&!out.includes(m);m=linkTarget(list,m))out.push(m);
+ return out;
+}
+const isTarget=(list,n)=>list.some(m=>m.s<steps()&&linkTarget(list,m)===n);
+const chainEnd=notes=>Math.min(steps(),Math.max(...notes.map(n=>n.s+n.l)));
+// pitch changes for a linked sound: hold, then slide so the next note is reached on time
+function glides(notes){
+ return notes.slice(1).map((n,i)=>{
+  const prev=notes[i],time=Math.min(2,(n.s-prev.s)/2)*stepDur();
+  return{from:prev.p,to:n.p,end:(n.s-notes[0].s)*stepDur(),time};
+ });
+}
 function playStep(ctx,out,step,t){
  const bar=Math.floor(step/steps()),s=step%steps();
- for(const tr of S.tracks){const p=tr.seq[bar];if(p)for(const n of tr.pats[p-1])if(n.s===s){const e=noteFx(tr,bar,n,t);voice(ctx,out,tr,n.p,t,Math.min(n.l,steps()-s)*stepDur(),e.fx,e.fxp,e.whole)}}
+ for(const tr of S.tracks){const p=tr.seq[bar];if(p){const list=tr.pats[p-1];for(const n of list)if(n.s===s&&!isTarget(list,n)){const e=noteFx(tr,bar,n,t),c=linkChain(list,n);voice(ctx,out,tr,n.p,t,(chainEnd(c)-s)*stepDur(),e.fx,e.fxp,e.whole,glides(c))}}}
 }
 function start(){
  const c=audio();playing=true;pos=cur.b*steps();nextTime=c.currentTime+.06;marks=[];$('play').textContent='■ Stop';
@@ -389,13 +419,28 @@ function drawRoll(){
  }
  for(let s=0;s<=steps();s++){x.fillStyle=s%4?'#2f2946':'#6a5f94';x.fillRect(LW+s*CW,0,1,c.height)}
  const p=pattern();
- if(p!==shown){shown=p;selN.clear();anchorN=null}
+ if(p!==shown){shown=p;selN.clear();anchorN=null;linkFrom=null}
+ if(linkFrom&&!(p&&p.includes(linkFrom)))linkFrom=null;
  if(!p){x.fillStyle='#fff';x.font='14px system-ui';x.fillText('This bar is silent. Pick pattern 1–8 above.',LW+20,$('rollBox').scrollTop+30);return}
  x.fillStyle=COLORS[cur.t%8];for(const n of p){
   if(n.s>=steps())continue;
   const nx=LW+n.s*CW+2,ny=(HIGH-1-n.p)*CH+1;x.fillStyle=COLORS[cur.t%8];x.fillRect(nx,ny,Math.min(n.l,steps()-n.s)*CW-3,CH-3);
   if(selN.has(n)){x.strokeStyle='#fff';x.lineWidth=2;x.strokeRect(nx,ny,Math.min(n.l,steps()-n.s)*CW-3,CH-3)}
   if(n.fx&&n.fx.length){x.fillStyle='#000';x.font='bold 10px system-ui';x.fillText(n.fx.map(k=>FX[k][0]).join(''),nx+2,ny+11,n.l*CW-6)}
+ }
+ // links, and the one being made
+ const mid=n=>(HIGH-1-n.p)*CH+CH/2;
+ x.strokeStyle='#fff';x.lineWidth=2;
+ for(const n of p){
+  const m=n.s<steps()&&linkTarget(p,n);if(!m)continue;
+  const x0=LW+Math.min(m.s,n.s+n.l)*CW-4,x1=LW+m.s*CW+6;
+  x.beginPath();x.moveTo(x0,mid(n));x.bezierCurveTo((x0+x1)/2,mid(n),(x0+x1)/2,mid(m),x1,mid(m));x.stroke();
+  x.fillStyle='#fff';x.beginPath();x.arc(x1,mid(m),3,0,7);x.fill();
+ }
+ if(linkFrom){
+  x.setLineDash([4,3]);x.strokeRect(LW+linkFrom.s*CW+2,(HIGH-1-linkFrom.p)*CH+1,linkFrom.l*CW-3,CH-3);
+  if(mouse){x.beginPath();x.moveTo(LW+(linkFrom.s+linkFrom.l)*CW-4,mid(linkFrom));x.lineTo(mouse.x,mouse.y);x.stroke()}
+  x.setLineDash([]);
  }
  if(box&&box.r){const r=box.r;x.strokeStyle='#fff';x.lineWidth=1;x.setLineDash([4,3]);x.strokeRect(LW+r.s0*CW,(HIGH-1-r.p1)*CH,(r.s1-r.s0+1)*CW,(r.p1-r.p0+1)*CH);x.setLineDash([])}
  if(headBar===cur.b){x.fillStyle='#fff6';x.fillRect(LW+(head%steps())*CW,0,3,c.height)}
@@ -418,7 +463,30 @@ function selectNotes(a,z){
  selN=new Set((pattern()||[]).filter(n=>n.s<=r.s1&&n.s+n.l>r.s0&&n.p>=r.p0&&n.p<=r.p1));
 }
 const preview=p=>{const c=audio();voice(c,master(c),T(),p,c.currentTime,.4,[...brush],brushParams())};
+const noteAt=(s,p)=>(pattern()||[]).find(n=>n.p===p&&s>=n.s&&s<n.s+n.l);
+const newId=()=>Math.random().toString(36).slice(2,9);
+function startLink(){
+ const n=hover&&noteAt(hover.s,hover.p);
+ if(!n){say('Hold your mouse over a note, then press the link key.');return}
+ linkFrom=n;selN.clear();drawRoll();say('Click a later note to link to it. Click the same link again to remove it. Right-click cancels.');
+}
+function cancelLink(){if(linkFrom){linkFrom=null;drawRoll();say('Link cancelled.')}}
+function finishLink(n){
+ const list=pattern(),a=linkFrom;
+ if(!n){say('Click on a note, or right-click to cancel.');return}
+ if(n===a){delete a.to;say('Link removed from that note.')}
+ else if(n.s<=a.s){say('The second note has to start later than the first.');return}
+ else if(n.id&&a.to===n.id){delete a.to;say('Link removed.')}
+ else{
+  n.id=n.id||newId();
+  for(const m of list)if(m.to===n.id)delete m.to; // one incoming link per note
+  a.to=n.id;say('Notes linked.');
+ }
+ linkFrom=null;drawRoll();
+}
 $('roll').onpointerdown=e=>{
+ if(e.button!==0)return;
+ if(linkFrom){const c=cell(e);finishLink(noteAt(c.s,c.p));return}
  const {s,p}=cell(e),list=pattern();
  if(s<0){preview(p);return}
  if(!list||s>=steps())return;
@@ -435,6 +503,8 @@ $('roll').onpointerdown=e=>{
 $('roll').onpointerleave=()=>hover=null;
 $('roll').onpointermove=e=>{
  hover=cell(e);
+ {const c=$('roll'),r=c.getBoundingClientRect();mouse={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}}
+ if(linkFrom){drawRoll();return}
  if(box){selectNotes(box.a,{s:Math.max(0,Math.min(steps()-1,hover.s)),p:hover.p});drawRoll();return}
  if(!drag)return;
  let end=Math.min(steps(),cell(e).s+1);
@@ -446,8 +516,8 @@ $('roll').onpointerup=$('roll').onpointercancel=()=>{
  drag=null;
 };
 
-const copyNote=n=>({s:n.s,p:n.p,l:n.l,fx:[...(n.fx||[])],fxp:JSON.parse(JSON.stringify(n.fxp||{}))});
-const sig=list=>JSON.stringify(list.map(n=>[n.s,n.p,n.l,[...(n.fx||[])].sort(),[...(n.fx||[])].sort().map(k=>param(n.fxp,k))]).sort());
+const copyNote=n=>({s:n.s,p:n.p,l:n.l,fx:[...(n.fx||[])],fxp:JSON.parse(JSON.stringify(n.fxp||{})),...(n.id&&{id:n.id}),...(n.to&&{to:n.to})});
+const sig=list=>JSON.stringify(list.map(n=>[(m=>m?[m.s,m.p]:0)(linkTarget(list,n)),n.s,n.p,n.l,[...(n.fx||[])].sort(),[...(n.fx||[])].sort().map(k=>param(n.fxp,k))]).sort());
 function copyNotes(selected){
   const list=pattern();if(!list)return;
   if(selected&&!selN.size){say('Select some notes first.');return}
@@ -531,10 +601,13 @@ function pasteNotes(atCursor){
    if(!hover||hover.s<0||hover.s>=steps()){say('Put your mouse over the note grid first.');return}
    const first=Math.min(...noteClip.map(n=>n.s)),top=Math.max(...noteClip.filter(n=>n.s===first).map(n=>n.p));ds=hover.s-first;dp=hover.p-top}
   selN.clear();anchorN=null;
+  const ids=new Map(noteClip.filter(n=>n.id).map(n=>[n.id,newId()]));
   for(const o of noteClip){
    const n=copyNote(o);n.s+=ds;n.p+=dp;if(atCursor)n.l=Math.min(n.l,steps()-n.s);
    if(n.s<0||(atCursor&&n.s>=steps())||n.p<LOW||n.p>=HIGH)continue;
    for(let i=list.length-1;i>=0;i--){const m=list[i];if(m.p===n.p&&m.s<n.s+n.l&&n.s<m.s+m.l)list.splice(i,1)}
+   if(n.id)n.id=ids.get(n.id);
+   if(n.to){if(ids.has(n.to))n.to=ids.get(n.to);else delete n.to}
    list.push(n);selN.add(n);
   }
   say('Pasted '+selN.size+' note(s).');drawRoll();
@@ -559,7 +632,8 @@ function pasteBoxes(){
   refresh();say(skipped?'Pasted, but '+skipped+' box(es) did not fit (off the grid or no free pattern).':'Pasted.');
 }
 
-$('roll').oncontextmenu=$('song').oncontextmenu=e=>e.preventDefault();
+$('song').oncontextmenu=e=>e.preventDefault();
+$('roll').oncontextmenu=e=>{e.preventDefault();cancelLink()};
 $('play').onclick=()=>playing?stop():start();
 const ACTIONS=[
  // id, label, default key, what it does
@@ -572,6 +646,7 @@ const ACTIONS=[
  ['pasteNotes','Paste notes','Ctrl+V',()=>pasteNotes(false)],
  ['pasteCursor','Paste notes at cursor','Ctrl+Shift+V',()=>pasteNotes(true)],
  ['delete','Delete selection','Shift+X',()=>remove()],
+ ['link','Link note under mouse','L',()=>startLink()],
  ['left','Move left','ArrowLeft',()=>move(-1,0)],
  ['right','Move right','ArrowRight',()=>move(1,0)],
  ['up','Move up','ArrowUp',()=>move(0,-1)],
@@ -579,7 +654,7 @@ const ACTIONS=[
  ['undo','Undo','Ctrl+Z',()=>{if(!drag)undo()}],
  ['redo','Redo','Ctrl+Y',()=>{if(!drag)redo()}],
  ['redo2','Redo (second key)','Ctrl+Shift+Z',()=>{if(!drag)redo()}],
- ['deselect','Deselect','Escape',()=>{selN.clear();selB.clear();drawSong();drawRoll()}]
+ ['deselect','Deselect','Escape',()=>{linkFrom=null;selN.clear();selB.clear();drawSong();drawRoll()}]
 ];
 const defaults=()=>Object.fromEntries(ACTIONS.map(a=>[a[0],a[2]]));
 let keys=defaults(),waiting=null;
@@ -795,7 +870,7 @@ async function render(){
  // leave room for echo and reverb tails
  for(const tr of S.tracks)for(let b=0;b<S.bars;b++)if(tr.seq[b])for(const n of tr.pats[tr.seq[b]-1]){
   if(n.s>=steps())continue;
-  const {fx,fxp}=noteFx(tr,b,n,0),end=(b*steps()+n.s+n.l)*sd;
+  const {fx,fxp}=noteFx(tr,b,n,0),end=(b*steps()+chainEnd(linkChain(tr.pats[tr.seq[b]-1],n)))*sd;
   if(fx.includes('echo')){const e=param(fxp,'echo');len=Math.max(len,end+e.gap*e.reps*sd+.3)}
   if(fx.includes('verb'))len=Math.max(len,end+param(fxp,'verb').size+(fx.includes('echo')?param(fxp,'echo').gap*param(fxp,'echo').reps*sd:0))
  }
@@ -865,7 +940,7 @@ function travel(from,to,word){
  if(!from().length){say('Nothing to '+word+'.');return}
  to().push(now);now=from().pop();
  S=JSON.parse(now.song);samples=now.samples;
- selB.clear();selN.clear();anchorN=anchorB=null;shown=null;
+ selB.clear();selN.clear();anchorN=anchorB=null;shown=null;linkFrom=null;
  refresh();undoButtons();say(word==='undo'?'Undone.':'Redone.');
 }
 const undo=()=>travel(()=>past,()=>future,'undo'),redo=()=>travel(()=>future,()=>past,'redo');
